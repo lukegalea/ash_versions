@@ -65,7 +65,7 @@ defmodule AshVersions.MixProject do
 
   defp deps do
     [
-      {:ash, "~> 3.37"},
+      {:ash, "~> 3.39"},
       {:jason, "~> 1.4"},
       {:simple_sat, "~> 0.1", only: :test},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
