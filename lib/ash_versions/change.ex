@@ -60,6 +60,33 @@ defmodule AshVersions.Change do
   def value(aspect, from, to, subject),
     do: [%__MODULE__{aspect: aspect, kind: :changed, subject: subject, from: from, to: to}]
 
+  @doc """
+  The change in the rendered length of a subject between two versions:
+  one `:changed` change carrying the two `String.length/1` values under
+  `option: "length"`, or none when the lengths are equal. For aspects
+  that differ only by how much text they hold, where a per-property
+  comparison of content is not what a reader needs.
+  """
+  @doc since: "0.3.0"
+  @spec length(atom(), term(), term(), String.t() | nil) :: [t()]
+  def length(aspect, from, to, subject \\ nil) do
+    value(aspect, String.length(from), String.length(to), subject)
+    |> Enum.map(&%{&1 | option: "length"})
+  end
+
+  @doc """
+  A change in `AshVersions.Change` shape: a `Change` passes through; a map
+  or a struct carrying the `Change` field names (`aspect`, `kind`,
+  `subject`, `option`, `from`, `to`) becomes one.
+  """
+  @doc since: "0.3.0"
+  @spec from(t() | map()) :: t()
+  def from(%__MODULE__{} = change), do: change
+
+  def from(%{__struct__: _} = change), do: struct!(__MODULE__, Map.from_struct(change))
+
+  def from(change) when is_map(change), do: struct!(__MODULE__, change)
+
   defp properties(aspect, name, %{} = from, %{} = to) do
     from
     |> Map.keys()
