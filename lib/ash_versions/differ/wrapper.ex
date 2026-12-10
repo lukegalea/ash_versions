@@ -35,6 +35,8 @@ defmodule AshVersions.Differ.Wrapper do
 
   defmacro __using__(opts) do
     quote do
+      alias AshVersions.Differ.Wrapper, as: WrapperImpl
+
       @behaviour AshVersions.Differ
 
       @impl true
@@ -42,7 +44,7 @@ defmodule AshVersions.Differ.Wrapper do
 
       @impl true
       def diff(old, new, _opts) do
-        AshVersions.Differ.Wrapper.wrap(
+        WrapperImpl.wrap(
           unquote(Keyword.fetch!(opts, :diff)),
           unquote(Keyword.get(opts, :map)),
           old,
