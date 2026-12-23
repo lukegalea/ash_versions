@@ -136,7 +136,7 @@ A worked example that CI runs: [`test/ash_versions/registry_test.exs`](test/ash_
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) lists what CI runs. Report security problems as [SECURITY.md](SECURITY.md) says.
+[CONTRIBUTING.md](https://github.com/lukegalea/ash_versions/blob/main/CONTRIBUTING.md) lists what CI runs. Report security problems as [SECURITY.md](https://github.com/lukegalea/ash_versions/blob/main/SECURITY.md) says.
 
 ## Licence
 
