@@ -13,8 +13,8 @@ defmodule AshVersions.MixProject do
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description:
-        "Versions of Ash records: a registry of versioned artifacts with semantic diffs, " <>
-          "and every version of a temporal record through as-of reads.",
+        "List, compare and check the versions of your Ash records as the person viewing them, " <>
+          "including every past version of a temporal record.",
       package: package(),
       docs: &docs/0,
       dialyzer: [plt_local_path: "priv/plts", plt_core_path: "priv/plts", plt_add_apps: [:mix]]
