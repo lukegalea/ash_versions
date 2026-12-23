@@ -1,0 +1,75 @@
+{
+  "status": {
+    "stage": "early",
+    "note": "0.1.0, git only, no release tag. ash_enterprise uses it for its version pages."
+  },
+  "spectrum": {
+    "rung": "substrate",
+    "note": "It reads and compares versions. It decides nothing and calls no model."
+  },
+  "links": {
+    "domain_map": "https://github.com/lukegalea/ash_enterprise/blob/main/docs/DOMAIN-MAP.md",
+    "spectrum": "https://github.com/lukegalea/ash_enterprise/blob/main/docs/manifesto/08-models-observe-declarations-decide.md#the-spectrum"
+  },
+  "works_with": [
+    {
+      "package": "ash_bpmn",
+      "enables": "A semantic diff of two process definition versions, wrapped for the registry.",
+      "evidence": "lib/ash_versions/differ/wrapper.ex"
+    },
+    {
+      "package": "ash_decisions",
+      "enables": "A semantic diff of two decision versions.",
+      "evidence": "lib/ash_versions/differ/wrapper.ex"
+    },
+    {
+      "package": "ash_compliance",
+      "enables": "A semantic diff of two rule set versions.",
+      "evidence": "lib/ash_versions/differ/wrapper.ex"
+    },
+    {
+      "package": "ash_mdm",
+      "enables": "A semantic diff of two schema mapping versions.",
+      "evidence": "lib/ash_versions/differ/wrapper.ex"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "`use AshVersions.Registry`",
+      "kind": "behaviour: discovery, header, diff, validation",
+      "evidence": "lib/ash_versions/registry.ex"
+    },
+    {
+      "name": "`AshVersions.Artifact`",
+      "kind": "struct: one versioned type",
+      "evidence": "lib/ash_versions/artifact.ex"
+    },
+    {
+      "name": "`AshVersions.Differ` and `Differ.Wrapper`",
+      "kind": "behaviour for comparing two versions",
+      "evidence": "lib/ash_versions/differ.ex"
+    },
+    {
+      "name": "`AshVersions.TemporalHistory.versions/3`",
+      "kind": "function: every version of a temporal record",
+      "evidence": "lib/ash_versions/temporal_history.ex"
+    },
+    {
+      "name": "`AshVersions.ContentHash`",
+      "kind": "compute and re-check a version's content hash",
+      "evidence": "lib/ash_versions/content_hash.ex"
+    },
+    {
+      "name": "`AshVersions.Pins`",
+      "kind": "whether a set of version pins still holds",
+      "evidence": "lib/ash_versions/pins.ex"
+    }
+  ],
+  "example": "test/ash_versions/registry_test.exs",
+  "limits": [
+    "It has no pages. Your app renders the header, the diff and the validation.",
+    "It does not check at compile time that the attributes an entry names exist.",
+    "Temporal history reads once per version, up to 50 by default in each direction, and needs a single-column primary key.",
+    "The package's tests run on ETS, not on PostgreSQL."
+  ]
+}
