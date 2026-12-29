@@ -16,7 +16,7 @@ defmodule AshVersions.Artifact do
   | `content_hash` | The attribute holding the content digest, or `nil` |
   | `parent` | The attribute naming the version this one was copied from, or `nil` |
   | `published` | The actions whose record says who published a version (`[:publish]`); the registry's `publisher/3` reads it |
-  | `references` | `fun(record) -> [{kind, name}]`: what the version names, or `nil` |
+  | `references` | `fun(record) -> [reference]`: what the version names, or `nil` when the type does not say. Each is an exact `AshVersions.Ref`, or `{kind, name}` where no version is known; give one for each thing, not both |
   | `validate` | `fun(record) -> {:ok, [problem]} \\| {:error, reason}`: re-checks the stored version, or `nil` when the type declares no check |
   | `differ` | A module implementing `AshVersions.Differ`, or `nil`: the type then has no semantic diff, never an empty one |
   | `runs` | `{resource, attribute}`: rows that pin a version by its id, so a page opened from one can say whether this is the version it used; `nil` when none do |
@@ -49,6 +49,9 @@ defmodule AshVersions.Artifact do
 
   @type scope :: :tenant | {:attribute, atom()}
 
+  @typedoc "What a version names: exactly, or by kind and name alone."
+  @type referenced :: AshVersions.Ref.t() | {atom() | String.t(), String.t()}
+
   @type t :: %__MODULE__{
           type: atom(),
           label: String.t(),
@@ -61,7 +64,7 @@ defmodule AshVersions.Artifact do
           content_hash: atom() | nil,
           parent: atom() | nil,
           published: [atom()],
-          references: (struct() -> [{atom(), String.t()}]) | nil,
+          references: (struct() -> [referenced()]) | nil,
           validate: (struct() -> {:ok, [String.t()]} | {:error, term()}) | nil,
           differ: module() | nil,
           runs: {module(), atom()} | nil,

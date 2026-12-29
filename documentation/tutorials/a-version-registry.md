@@ -79,6 +79,9 @@ end
 | `header(entry, record, actor)` | identity, version, lifecycle, hash, parent, references, who published |
 | `validation(entry, record)` | `{:ok, problems}`, `:undeclared` or `{:failed, reason}` |
 | `used_by(entry, record, run_id, actor)` | `{:this, run}`, `{:other, run}`, `:unreadable` or `nil` |
+| `ref(entry, record)` | `{:ok, %AshVersions.Ref{}}` or `{:error, reason}` |
+| `resolve(ref, actor)` | see "Exact references" |
+| `dependencies(entry, record, actor)` | `{:ok, dependencies}`, `:undeclared` or `{:failed, reason}` |
 
 `diff/4` takes the result of `previous/3` or `get/3` as `from`, so a page can pass it straight
 through:
@@ -92,6 +95,36 @@ through:
 | `:no_differ` | the type has no semantic diff |
 | `:first`, `:unchained`, `{:unreadable, :from}` | nothing to compare against |
 | `{:failed, reason}` | the differ could not compare, raised, or got versions of another type |
+
+## Exact references
+
+A `{kind, name}` reference does not say which version was used. `AshVersions.Ref` does. Make one with
+`ref/2`, store its string or map form, and find the version again with `resolve/2`:
+
+| Result | Meaning |
+|---|---|
+| `{:ok, record}` | the exact version, its content hash matching when the type keeps one |
+| `{:unverified, record}` | a version answers, but the ref leaves out something the type keeps |
+| `:content_mismatch` | the version is there and its content hash is another one |
+| `:ambiguous` | more than one readable row answers |
+| `:unreadable` | the viewer may not read it |
+| `:missing` | no such version exists in the viewer's tenant and scope |
+| `:unknown_type` | the registry has no such type |
+
+When a stored version records the versions it uses, `references` can return refs for them:
+
+```elixir
+def process_references(definition) do
+  for %{"key" => key, "version" => version, "hash" => hash} <- definition.decisions do
+    case AshVersions.Ref.new(:decision, key, version, hash) do
+      {:ok, ref} -> ref
+      {:error, :malformed} -> {:decision, key}
+    end
+  end
+end
+```
+
+`dependencies/3` then says which are pinned, so a caller can refuse a version whose dependencies are not.
 
 ## When no predecessor is readable
 

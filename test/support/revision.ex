@@ -16,6 +16,7 @@ defmodule AshVersions.Test.Revision do
     attribute :org, :string, public?: true
     attribute :name, :string, allow_nil?: false, public?: true
     attribute :revision, :string, allow_nil?: false, public?: true
+    attribute :content_hash, :string, public?: true
 
     attribute :status, :atom,
       allow_nil?: false,

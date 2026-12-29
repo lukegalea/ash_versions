@@ -45,6 +45,11 @@
       "evidence": "lib/ash_versions/artifact.ex"
     },
     {
+      "name": "`AshVersions.Ref`",
+      "kind": "struct: an exact reference to one version, with string and map forms",
+      "evidence": "lib/ash_versions/ref.ex"
+    },
+    {
       "name": "`AshVersions.Differ` and `Differ.Wrapper`",
       "kind": "behaviour for comparing two versions",
       "evidence": "lib/ash_versions/differ.ex"
@@ -69,6 +74,7 @@
   "limits": [
     "It has no pages. Your app renders the header, the diff and the validation.",
     "It does not check at compile time that the attributes an entry names exist.",
+    "It follows a record's direct dependencies only, and compares the content hash a row was stamped with without computing it again.",
     "Temporal history reads once per version, up to 50 by default in each direction, and needs a single-column primary key.",
     "The package's tests run on ETS, not on PostgreSQL."
   ]
