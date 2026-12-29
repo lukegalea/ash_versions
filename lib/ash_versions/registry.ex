@@ -489,7 +489,7 @@ defmodule AshVersions.Registry do
   defp version_part(%Artifact{resource: resource} = entry, record) do
     cond do
       temporal?(resource) ->
-        present(record |> TemporalHistory.starts_at() |> instant_text(), :no_version)
+        {:ok, record |> TemporalHistory.starts_at() |> instant_text()}
 
       entry.version ->
         present(text(Map.get(record, entry.version)), :no_version)
@@ -510,10 +510,8 @@ defmodule AshVersions.Registry do
 
   defp temporal?(resource), do: not is_nil(Info.temporal_attribute(resource))
 
-  defp instant_text(%DateTime{} = instant),
+  defp instant_text(instant),
     do: instant |> DateTime.shift_zone!("Etc/UTC") |> DateTime.to_iso8601()
-
-  defp instant_text(_unbounded), do: nil
 
   # An attribute's value as a ref holds it; `nil` for one that is blank or was withheld.
   defp text(value) when value in [nil, ""] or is_list(value), do: nil
@@ -641,12 +639,8 @@ defmodule AshVersions.Registry do
     end
   end
 
-  defp starts_at?(record, instant) do
-    case TemporalHistory.starts_at(record) do
-      %DateTime{} = start -> DateTime.compare(start, instant) == :eq
-      _unbounded -> false
-    end
-  end
+  defp starts_at?(record, instant),
+    do: record |> TemporalHistory.starts_at() |> DateTime.compare(instant) == :eq
 
   @doc """
   What `record` references directly, and whether each is pinned: `{:ok, dependencies}` in
