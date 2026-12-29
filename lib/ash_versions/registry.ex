@@ -11,7 +11,10 @@ defmodule AshVersions.Registry do
       a draft cannot pass for the version that row used (`used_by/5`);
     * **a semantic diff** against its predecessor (`previous/4`) or any other version
       (`diff/4`);
-    * **validation**: the stored version checked again (`validation/2`).
+    * **validation**: the stored version checked again (`validation/2`);
+    * **exact references** (`AshVersions.Ref`): one made from a record (`ref/2`), the
+      version one names (`resolve/3`), and whether what a record references is pinned
+      (`dependencies/4`).
 
   ## What the host declares
 
@@ -39,15 +42,17 @@ defmodule AshVersions.Registry do
   `use` defines the reads on the host module, each the function of the same name here
   with the host as the registry: `all/0`, `fetch/1`, `for_resource/1`, `discover/1`,
   `list/2,3`, `get/3`, `previous/3`, `header/3`, `published_by/3`, `used_by/4`,
-  `aspects/1`, `diff/4`, `validation/2` and `lifecycle/2`, and the type `state/0`.
+  `aspects/1`, `diff/4`, `validation/2`, `lifecycle/2`, `ref/2`, `resolve/2` and
+  `dependencies/3`, and the type `state/0`.
 
   ## Reading is always as the viewer
 
   Every read goes through the resource's own policies with the viewer's actor and the
   tenant `tenant/1` names, behind the entry's door (`open?/2`). A version the viewer may
   not read is `:unreadable`, which a page must never show as missing, unchanged or valid.
-  One read is made as the system: `previous/4` asks whether an earlier version exists at
-  all when the viewer can read none, and uses only that it exists, never what it holds.
+  Two reads are made as the system, each only when the viewer can read nothing, and each
+  using only that a row exists, never what it holds: `previous/4` asks whether there is an
+  earlier version at all, and `resolve/3` whether the version a ref names is there.
   """
 
   require Ash.Query
@@ -55,7 +60,7 @@ defmodule AshVersions.Registry do
   import Ash.Expr, only: [expr: 1, ref: 1]
 
   alias Ash.Resource.Info
-  alias AshVersions.{Artifact, Change}
+  alias AshVersions.{Artifact, Change, Ref, TemporalHistory}
 
   @recent 20
 
@@ -72,6 +77,23 @@ defmodule AshVersions.Registry do
 
   @typedoc "Who published a version."
   @type publisher :: {:ok, String.t()} | :not_recorded | :unreadable
+
+  @typedoc "What `resolve/3` found. Only `{:ok, record}` is the exact version."
+  @type resolution ::
+          {:ok, struct()}
+          | {:unverified, struct()}
+          | :content_mismatch
+          | :ambiguous
+          | :unreadable
+          | :missing
+          | :unknown_type
+
+  @typedoc "One thing a record references, and whether it is pinned (`dependencies/4`)."
+  @type dependency :: %{
+          reference: Artifact.referenced(),
+          status: :pinned | :unpinned | :unreadable | :missing,
+          reason: :name_only | :unverified | :content_mismatch | :ambiguous | :unknown_type | nil
+        }
 
   @doc "Every entry, in the order pages list them. Types are unique."
   @callback artifacts() :: [Artifact.t()]
@@ -145,6 +167,16 @@ defmodule AshVersions.Registry do
 
       @doc "`record`'s lifecycle state and class (`AshVersions.Registry.lifecycle/2`)."
       defdelegate lifecycle(entry, record), to: AshVersions.Registry
+
+      @doc "The exact reference to `record` (`AshVersions.Registry.ref/2`)."
+      defdelegate ref(entry, record), to: AshVersions.Registry
+
+      @doc "The version `ref` names, read as the viewer (`AshVersions.Registry.resolve/3`)."
+      def resolve(ref, actor), do: AshVersions.Registry.resolve(__MODULE__, ref, actor)
+
+      @doc "What `record` references, and whether each is pinned (`AshVersions.Registry.dependencies/4`)."
+      def dependencies(entry, record, actor),
+        do: AshVersions.Registry.dependencies(__MODULE__, entry, record, actor)
     end
   end
 
@@ -259,12 +291,9 @@ defmodule AshVersions.Registry do
 
   defp first_or_hidden(_registry, _entry, _record, _actor), do: :first
 
-  defp earlier?(registry, %Artifact{resource: resource, scope: scope} = entry, record, actor) do
-    tenant = registry.tenant(actor)
-
-    resource
-    |> Ash.Query.for_read(:read, %{}, authorize?: false, tenant: tenant)
-    |> scoped(scope, tenant)
+  defp earlier?(registry, entry, record, actor) do
+    registry
+    |> system_query(entry, actor)
     |> earlier_than(entry, record)
     |> Ash.exists?(authorize?: false)
   end
@@ -367,7 +396,8 @@ defmodule AshVersions.Registry do
   @doc """
   What a header shows of `record`: `%{type, label, identity, version, lifecycle,
   content_hash, parent, references, published_by}`, the label in the viewer's words
-  (`translate/1`).
+  (`translate/1`). `references` is always `[{kind, name}]`: an exact ref is shown by its
+  type and key, and `dependencies/4` gives the version it pins.
   """
   @spec header(module(), Artifact.t(), struct(), term()) :: map()
   def header(registry, entry, record, actor) do
@@ -379,9 +409,21 @@ defmodule AshVersions.Registry do
       lifecycle: lifecycle(entry, record),
       content_hash: entry.content_hash && Map.get(record, entry.content_hash),
       parent: entry.parent && Map.get(record, entry.parent),
-      references: if(entry.references, do: entry.references.(record), else: []),
+      references: if(entry.references, do: named(registry, entry.references.(record)), else: []),
       published_by: published_by(registry, entry, record, actor)
     }
+  end
+
+  # A page matches `{kind, name}`, so an exact ref takes that shape in a header.
+  defp named(registry, references) do
+    Enum.map(references, fn
+      %Ref{type: type, key: key} ->
+        entry = fetch(registry, type)
+        {if(entry, do: entry.type, else: type), key}
+
+      reference ->
+        reference
+    end)
   end
 
   @doc """
@@ -415,13 +457,271 @@ defmodule AshVersions.Registry do
     end
   end
 
-  defp query(registry, %Artifact{resource: resource, scope: scope}, actor) do
+  # --- exact references ---------------------------------------------------------------
+
+  @doc """
+  The exact reference to `record`, a version of `entry`. Its version is:
+
+    * for a temporal resource, the instant the version starts, whatever `version` names;
+    * otherwise the entry's `version` attribute;
+    * `nil` for a type with neither, which its content hash then names.
+
+  `{:error, reason}` when no exact ref can be made: `:wrong_resource`, `:no_key`,
+  `:no_version` (none on the record, or a type with neither a version nor a content hash)
+  or `:no_content_hash` (the type keeps one and the record has none, as a draft may not).
+  """
+  @spec ref(Artifact.t(), struct()) ::
+          {:ok, Ref.t()}
+          | {:error, :wrong_resource | :no_key | :no_version | :no_content_hash}
+  def ref(%Artifact{resource: resource} = entry, %{__struct__: resource} = record) do
+    with {:ok, key} <- present(text(Map.get(record, entry.identity)), :no_key),
+         {:ok, version} <- version_part(entry, record),
+         {:ok, hash} <- hash_part(entry, record) do
+      Ref.new(entry.type, key, version, hash)
+    end
+  end
+
+  def ref(%Artifact{}, _other), do: {:error, :wrong_resource}
+
+  defp present(nil, reason), do: {:error, reason}
+  defp present(value, _reason), do: {:ok, value}
+
+  defp version_part(%Artifact{resource: resource} = entry, record) do
+    cond do
+      temporal?(resource) ->
+        {:ok, record |> TemporalHistory.starts_at() |> instant_text()}
+
+      entry.version ->
+        present(text(Map.get(record, entry.version)), :no_version)
+
+      # The content hash names it.
+      entry.content_hash ->
+        {:ok, nil}
+
+      true ->
+        {:error, :no_version}
+    end
+  end
+
+  defp hash_part(%Artifact{content_hash: nil}, _record), do: {:ok, nil}
+
+  defp hash_part(%Artifact{content_hash: attribute}, record),
+    do: present(text(Map.get(record, attribute)), :no_content_hash)
+
+  defp temporal?(resource), do: not is_nil(Info.temporal_attribute(resource))
+
+  defp instant_text(instant),
+    do: instant |> DateTime.shift_zone!("Etc/UTC") |> DateTime.to_iso8601()
+
+  # An attribute's value as a ref holds it; `nil` for one that is blank or was withheld.
+  defp text(value) when value in [nil, ""] or is_list(value), do: nil
+  defp text(value), do: if(String.Chars.impl_for(value), do: to_string(value))
+
+  @doc """
+  The version `ref` names, read as the viewer behind its type's door:
+
+    * `{:ok, record}`: the exact version, its content hash matching when the type keeps one;
+    * `{:unverified, record}`: a version answers to the ref, but the ref does not pin what
+      `ref/2` would: it leaves out the version or the content hash the type keeps, or gives
+      one the type does not;
+    * `:content_mismatch`: the version is there and its content hash is not the ref's;
+    * `:ambiguous`: more than one readable row answers to it, such as a tenant's own row
+      and one that holds for every tenant;
+    * `:unreadable`: the viewer may not read it, its door is closed, or the read failed;
+    * `:missing`: no such version exists in the viewer's tenant and scope;
+    * `:unknown_type`: the registry has no such type.
+
+  Only `{:ok, record}` is the version that was pinned. When the viewer can read no such
+  version, whether one exists is asked as the system, in the viewer's tenant and scope, so
+  a hidden version is never called missing. Behind a closed door nothing is asked.
+
+  The hash compared is the one the row was stamped with. It is not computed again: that is
+  the entry's `validate` (`AshVersions.ContentHash.problems/3`).
+  """
+  @spec resolve(module(), Ref.t(), term()) :: resolution()
+  def resolve(registry, %Ref{} = ref, actor) do
+    case fetch(registry, ref.type) do
+      nil ->
+        :unknown_type
+
+      entry ->
+        if registry.open?(entry.door, actor),
+          do: locate(registry, entry, ref, actor),
+          else: :unreadable
+    end
+  end
+
+  defp locate(registry, entry, ref, actor) do
+    with {:ok, named, as_of} <- criteria(entry, ref) do
+      exact = named ++ hash_filter(entry, ref)
+
+      case registry |> query(entry, actor, as_of) |> rows(exact, as_of) do
+        {:ok, []} -> not_found(registry, entry, {named, exact, as_of}, actor)
+        {:ok, [record]} -> verified(entry, ref, record)
+        {:ok, _several} -> :ambiguous
+        {:error, _error} -> :unreadable
+      end
+    end
+  end
+
+  defp verified(entry, ref, record) do
+    if ref(entry, record) == {:ok, ref}, do: {:ok, record}, else: {:unverified, record}
+  end
+
+  defp not_found(registry, entry, {named, exact, as_of}, actor) do
+    viewer = query(registry, entry, actor, as_of)
+    system = system_query(registry, entry, actor, as_of)
+
+    cond do
+      rows(system, exact, as_of) != {:ok, []} -> :unreadable
+      match?({:ok, [_ | _]}, rows(viewer, named, as_of)) -> :content_mismatch
+      rows(system, named, as_of) != {:ok, []} -> :unreadable
+      true -> :missing
+    end
+  end
+
+  # What finds the rows a ref names: attribute filters and, for a temporal type, the
+  # instant to read at. `:missing` when no row could hold the ref's key or version.
+  defp criteria(%Artifact{resource: resource} = entry, ref) do
+    with {:ok, key} <- cast(resource, entry.identity, ref.key),
+         {:ok, version, as_of} <- version_filter(entry, ref.version) do
+      {:ok, [{entry.identity, key}] ++ version, as_of}
+    end
+  end
+
+  defp version_filter(_entry, nil), do: {:ok, [], nil}
+
+  defp version_filter(%Artifact{resource: resource, version: attribute}, text) do
+    cond do
+      temporal?(resource) ->
+        case DateTime.from_iso8601(text) do
+          {:ok, instant, _offset} -> {:ok, [], instant}
+          {:error, _reason} -> :missing
+        end
+
+      attribute ->
+        with {:ok, version} <- cast(resource, attribute, text),
+             do: {:ok, [{attribute, version}], nil}
+
+      true ->
+        {:ok, [], nil}
+    end
+  end
+
+  defp hash_filter(%Artifact{content_hash: attribute}, %Ref{content_hash: hash})
+       when not is_nil(attribute) and not is_nil(hash),
+       do: [{attribute, hash}]
+
+  defp hash_filter(_entry, _ref), do: []
+
+  # A ref's text as the attribute holds it. Text that casts to a value written another way
+  # ("01" for 1) names no version.
+  defp cast(resource, name, text) do
+    %{type: type, constraints: constraints} = Info.attribute(resource, name)
+
+    with {:ok, value} when not is_nil(value) <- Ash.Type.cast_input(type, text, constraints),
+         ^text <- text(value) do
+      {:ok, value}
+    else
+      _other -> :missing
+    end
+  end
+
+  # Two rows are enough to know a ref is ambiguous.
+  defp rows(query, filters, nil),
+    do: query |> Ash.Query.do_filter(filters) |> Ash.Query.limit(2) |> Ash.read()
+
+  # A temporal read finds the version valid at the instant; the ref names the one that
+  # starts there.
+  defp rows(query, filters, as_of) do
+    with {:ok, records} <- query |> Ash.Query.do_filter(filters) |> Ash.read() do
+      {:ok, Enum.filter(records, &starts_at?(&1, as_of))}
+    end
+  end
+
+  defp starts_at?(record, instant),
+    do: record |> TemporalHistory.starts_at() |> DateTime.compare(instant) == :eq
+
+  @doc """
+  What `record` references directly, and whether each is pinned: `{:ok, dependencies}` in
+  the order `references` gave them, each `%{reference:, status:, reason:}`:
+
+  | `status` | `reason` | |
+  |---|---|---|
+  | `:pinned` | `nil` | an exact ref, and the viewer read the version it names |
+  | `:unpinned` | `:name_only` | `{kind, name}` for a registry type: no version is named |
+  | `:unpinned` | `:unknown_type` | its kind is not a registry type, so nothing here can pin it |
+  | `:unpinned` | `:unverified`, `:content_mismatch`, `:ambiguous` | as `resolve/3` found |
+  | `:unreadable` | `nil` | the viewer may not read it |
+  | `:missing` | `nil` | no such version exists |
+
+  `:undeclared` when the type does not say what it references, which is not "nothing", and
+  `{:failed, reason}` when `references` raised or answered something else. A caller that
+  requires pinned dependencies accepts only `{:ok, dependencies}` with every status
+  `:pinned`. The dependencies' own dependencies are not followed.
+  """
+  @spec dependencies(module(), Artifact.t(), struct(), term()) ::
+          {:ok, [dependency()]} | :undeclared | {:failed, term()}
+  def dependencies(_registry, %Artifact{references: nil}, _record, _actor), do: :undeclared
+
+  def dependencies(registry, %Artifact{references: references}, record, actor) do
+    with {:ok, references} <- referenced(references, record) do
+      {:ok, Enum.map(references, &dependency(registry, &1, actor))}
+    end
+  end
+
+  defp referenced(references, record) do
+    case references.(record) do
+      list when is_list(list) ->
+        case Enum.reject(list, &reference?/1) do
+          [] -> {:ok, list}
+          [other | _rest] -> {:failed, {:unexpected, other}}
+        end
+
+      other ->
+        {:failed, {:unexpected, other}}
+    end
+  rescue
+    error -> {:failed, Exception.message(error)}
+  end
+
+  defp reference?(%Ref{}), do: true
+  defp reference?({kind, _name}), do: is_atom(kind) or is_binary(kind)
+  defp reference?(_other), do: false
+
+  defp dependency(registry, %Ref{} = ref, actor) do
+    {status, reason} =
+      case resolve(registry, ref, actor) do
+        {:ok, _record} -> {:pinned, nil}
+        {:unverified, _record} -> {:unpinned, :unverified}
+        status when status in [:unreadable, :missing] -> {status, nil}
+        reason -> {:unpinned, reason}
+      end
+
+    %{reference: ref, status: status, reason: reason}
+  end
+
+  defp dependency(registry, {kind, _name} = reference, _actor) do
+    reason = if fetch(registry, kind), do: :name_only, else: :unknown_type
+    %{reference: reference, status: :unpinned, reason: reason}
+  end
+
+  defp query(registry, entry, actor, as_of \\ nil),
+    do: scoped_query(registry, entry, actor, [actor: actor], as_of)
+
+  defp system_query(registry, entry, actor, as_of \\ nil),
+    do: scoped_query(registry, entry, actor, [authorize?: false], as_of)
+
+  defp scoped_query(registry, %Artifact{resource: resource, scope: scope}, actor, opts, as_of) do
     tenant = registry.tenant(actor)
 
     resource
-    |> Ash.Query.for_read(:read, %{}, actor: actor, tenant: tenant)
+    |> Ash.Query.for_read(:read, %{}, [tenant: tenant] ++ as_of(as_of) ++ opts)
     |> scoped(scope, tenant)
   end
+
+  defp as_of(nil), do: []
+  defp as_of(instant), do: [as_of: instant]
 
   # Rows carrying the tenant in an attribute rather than the data layer's tenancy: the
   # tenant's own rows and the ones that hold for every tenant.

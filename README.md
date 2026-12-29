@@ -66,6 +66,28 @@ MyApp.Versions.diff(entry, MyApp.Versions.previous(entry, v2, actor), v2, actor:
 #=> {:changes, [%AshVersions.Change{aspect: :routing, kind: :changed, ...}]}
 ```
 
+## Exact references
+
+`AshVersions.Ref` names one version: its type, key, version and, when the type keeps one, content hash. It has a string
+and a map form for storage.
+
+```elixir
+{:ok, ref} = MyApp.Versions.ref(entry, v2)
+AshVersions.Ref.to_string(ref)
+#=> "process:intake@2#9f86d0"
+
+{:ok, ref} = AshVersions.Ref.parse("process:intake@2#9f86d0")
+MyApp.Versions.resolve(ref, actor)
+#=> {:ok, record}, or :unreadable, :missing, :content_mismatch, ...
+
+MyApp.Versions.dependencies(entry, v2, actor)
+#=> {:ok, [%{reference: %AshVersions.Ref{type: "decision", ...}, status: :pinned, reason: nil},
+#          %{reference: {:decision, "triage"}, status: :unpinned, reason: :name_only}]}
+```
+
+An entry's `references` may return exact refs, `{kind, name}` pairs, or a mix. Only `{:ok, record}` from `resolve/2`
+is the version that was pinned, and only `status: :pinned` is a pinned dependency.
+
 ## Installation
 
 Use it from git. It has no release tag.
@@ -102,6 +124,7 @@ a data layer that supports temporal resources (`AshPostgres` on PostgreSQL 18 or
 |---|---|
 | [`use AshVersions.Registry`](lib/ash_versions/registry.ex) | behaviour: discovery, header, diff, validation |
 | [`AshVersions.Artifact`](lib/ash_versions/artifact.ex) | struct: one versioned type |
+| [`AshVersions.Ref`](lib/ash_versions/ref.ex) | struct: an exact reference to one version, with string and map forms |
 | [`AshVersions.Differ` and `Differ.Wrapper`](lib/ash_versions/differ.ex) | behaviour for comparing two versions |
 | [`AshVersions.TemporalHistory.versions/3`](lib/ash_versions/temporal_history.ex) | function: every version of a temporal record |
 | [`AshVersions.ContentHash`](lib/ash_versions/content_hash.ex) | compute and re-check a version's content hash |
@@ -123,6 +146,7 @@ A worked example that CI runs: [`test/ash_versions/registry_test.exs`](test/ash_
 
 - It has no pages. Your app renders the header, the diff and the validation.
 - It does not check at compile time that the attributes an entry names exist.
+- It follows a record's direct dependencies only, and compares the content hash a row was stamped with without computing it again.
 - Temporal history reads once per version, up to 50 by default in each direction, and needs a single-column primary key.
 - The package's tests run on ETS, not on PostgreSQL.
 

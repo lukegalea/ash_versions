@@ -55,6 +55,7 @@ defmodule AshVersions.MixProject do
         Registry: [
           AshVersions.Registry,
           AshVersions.Artifact,
+          AshVersions.Ref,
           AshVersions.Differ,
           AshVersions.Change
         ],
